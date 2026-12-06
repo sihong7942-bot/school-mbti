@@ -3,6 +3,8 @@ import pandas as pd
 from datetime import datetime
 from gtts import gTTS
 import base64
+import gspread
+from google.oauth2.service_account import Credentials
 
 # ------------------------------------------------------------------------------
 # [설정] 본인의 실제 Streamlit 앱 주소
@@ -37,7 +39,6 @@ st.markdown("""
         max-width: 720px !important;
     }
 
-    /* 상단 타이틀 영역 */
     .title-container {
         text-align: center;
         padding: 10px 0 24px 0;
@@ -65,7 +66,6 @@ st.markdown("""
         font-weight: 500;
     }
 
-    /* 모던 카드 UI */
     div[data-testid="stVerticalBlockBorderWrapper"] {
         background-color: #ffffff !important;
         border: 1px solid rgba(255, 255, 255, 0.8) !important;
@@ -75,7 +75,6 @@ st.markdown("""
         margin-bottom: 20px !important;
     }
 
-    /* 탭 디자인 */
     .stTabs [data-baseweb="tab-list"] {
         background-color: rgba(255, 255, 255, 0.65);
         padding: 6px;
@@ -104,7 +103,6 @@ st.markdown("""
         display: none !important;
     }
 
-    /* 입력 필드 라벨 및 인풋 박스 */
     label[data-testid="stWidgetLabel"] p {
         color: #334155 !important;
         font-weight: 700 !important;
@@ -117,7 +115,6 @@ st.markdown("""
         color: #0f172a !important;
     }
 
-    /* 질문 타이틀 */
     .question-badge {
         display: inline-block;
         background-color: #eef2ff;
@@ -137,7 +134,6 @@ st.markdown("""
         word-break: keep-all;
     }
 
-    /* 선택지 라디오 버튼 카드형 UX */
     div[role="radiogroup"] {
         gap: 14px;
     }
@@ -168,7 +164,6 @@ st.markdown("""
         word-break: keep-all;
     }
 
-    /* 버튼 디자인 */
     .stButton > button[kind="primary"] {
         background: linear-gradient(135deg, #4f46e5 0%, #3b82f6 100%) !important;
         color: #ffffff !important;
@@ -204,7 +199,6 @@ st.markdown("""
         background: linear-gradient(90deg, #4f46e5, #3b82f6) !important;
     }
 
-    /* 결과 리포트 전용 스타일 */
     .report-hero {
         background: linear-gradient(135deg, #eef2ff 0%, #e0e7ff 100%);
         border-radius: 20px;
@@ -260,29 +254,36 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# 3. 구글 시트 연동 모듈
+# 3. 구글 시트 직접 연동 모듈 (gspread 사용)
 COLUMNS = ["검사일시", "이름", "세부 식별정보", "비밀번호", "구분", "E/I", "S/N", "T/F", "J/P", "최종 MBTI"]
 
-def get_gsheet_connection():
-    try:
-        from streamlit_gsheets import GSheetsConnection
-        return st.connection("gsheets", type=GSheetsConnection)
-    except Exception:
+def get_gspread_spreadsheet():
+    if "connections" not in st.secrets or "gsheets" not in st.secrets["connections"]:
         return None
+    gs_cfg = dict(st.secrets["connections"]["gsheets"])
+    spreadsheet_url = gs_cfg.get("spreadsheet", "")
+    scopes = [
+        "https://www.googleapis.com/auth/spreadsheets",
+        "https://www.googleapis.com/auth/drive"
+    ]
+    creds = Credentials.from_service_account_info(gs_cfg, scopes=scopes)
+    gc = gspread.authorize(creds)
+    return gc.open_by_url(spreadsheet_url)
 
 def load_group_data(group: str) -> pd.DataFrame:
-    conn = get_gsheet_connection()
-    if conn is not None:
-        try:
-            df = conn.read(worksheet=group, ttl=5)
-            if df is None or df.empty:
+    try:
+        sh = get_gspread_spreadsheet()
+        if sh is not None:
+            ws = sh.worksheet(group)
+            records = ws.get_all_records()
+            if not records:
                 return pd.DataFrame(columns=COLUMNS)
-            df = df.dropna(how="all")
+            df = pd.DataFrame(records)
             if "비밀번호" in df.columns:
                 df["비밀번호"] = df["비밀번호"].astype(str).str.replace(r"\.0$", "", regex=True).str.zfill(4)
             return df
-        except Exception:
-            pass
+    except Exception:
+        pass
 
     if "sheet_data" not in st.session_state:
         st.session_state.sheet_data = {
@@ -294,11 +295,35 @@ def load_group_data(group: str) -> pd.DataFrame:
 
 def save_to_google_sheet(group, name, detail_info, password, mbti_type, scores):
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    pw_str = str(password).zfill(4)
+    row_values = [
+        now,
+        name,
+        detail_info,
+        f"'{pw_str}",
+        group,
+        scores['EI'],
+        scores['SN'],
+        scores['TF'],
+        scores['JP'],
+        mbti_type
+    ]
+
+    try:
+        sh = get_gspread_spreadsheet()
+        if sh is not None:
+            ws = sh.worksheet(group)
+            ws.append_row(row_values, value_input_option="USER_ENTERED")
+            return True
+    except Exception as e:
+        st.error(f"구글 시트 저장 오류 ({type(e).__name__}): {e}")
+        st.stop()
+
     new_row = pd.DataFrame([{
         "검사일시": now,
         "이름": name,
         "세부 식별정보": detail_info,
-        "비밀번호": str(password).zfill(4),
+        "비밀번호": pw_str,
         "구분": group,
         "E/I": scores['EI'],
         "S/N": scores['SN'],
@@ -306,19 +331,6 @@ def save_to_google_sheet(group, name, detail_info, password, mbti_type, scores):
         "J/P": scores['JP'],
         "최종 MBTI": mbti_type
     }])
-
-    conn = get_gsheet_connection()
-    if conn is not None:
-        try:
-            existing_df = load_group_data(group)
-            updated_df = pd.concat([existing_df, new_row], ignore_index=True)
-            conn.update(worksheet=group, data=updated_df)
-            st.cache_data.clear()
-            return True
-        except Exception as e:
-            st.error(f"구글 시트 저장 오류: {e}")
-            st.stop()
-
     if "sheet_data" not in st.session_state:
         st.session_state.sheet_data = {
             "학생": pd.DataFrame(columns=COLUMNS),
@@ -649,7 +661,7 @@ with tab1:
                     st.session_state.answers = {}
                     st.rerun()
 
-        # 모바일 접속용 QR 코드 안내 카드 (선택한 group에 맞춰 QR URL 자동 변경)
+        # 모바일 접속용 QR 코드 안내 카드
         with st.container(border=True):
             col_qr_txt, col_qr_img = st.columns([2, 1], vertical_alignment="center")
             with col_qr_txt:
@@ -848,7 +860,11 @@ with tab3:
             col_top1, col_top2 = st.columns([3, 1], vertical_alignment="center")
             with col_top1:
                 st.markdown("#### 📊 우리 학교 MBTI 통계 현황")
-                conn_status = "🟢 구글 시트 실시간 연동 중" if get_gsheet_connection() else "🟡 로컬 임시 모드 (Secrets 미설정)"
+                try:
+                    is_connected = get_gspread_spreadsheet() is not None
+                except Exception:
+                    is_connected = False
+                conn_status = "🟢 구글 시트 실시간 연동 중" if is_connected else "🟡 구글 시트 연결 확인 필요"
                 st.caption(conn_status)
             with col_top2:
                 if st.button("🔄 새로고침", type="secondary", use_container_width=True):
