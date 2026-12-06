@@ -469,6 +469,11 @@ role_map = {
     "parent": "학부모",
     "staff": "교직원"
 }
+reverse_role_map = {
+    "학생": "student",
+    "학부모": "parent",
+    "교직원": "staff"
+}
 target_group = role_map.get(role_param, None)
 
 # 6. TTS 음성 재생 함수
@@ -644,7 +649,7 @@ with tab1:
                     st.session_state.answers = {}
                     st.rerun()
 
-        # 모바일 접속용 QR 코드 안내 카드
+        # 모바일 접속용 QR 코드 안내 카드 (선택한 group에 맞춰 QR URL 자동 변경)
         with st.container(border=True):
             col_qr_txt, col_qr_img = st.columns([2, 1], vertical_alignment="center")
             with col_qr_txt:
@@ -657,7 +662,7 @@ with tab1:
                 )
                 st.caption(f"현재 설정: [{group}] 전용 링크")
             with col_qr_img:
-                curr_role_key = role_param if role_param in role_map else "student"
+                curr_role_key = reverse_role_map.get(group, "student")
                 qr_img_url = f"https://api.qrserver.com/v1/create-qr-code/?size=150x150&data={APP_URL.rstrip('/')}/?role={curr_role_key}"
                 st.image(qr_img_url, width=130)
 
