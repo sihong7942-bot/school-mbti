@@ -610,7 +610,7 @@ with tab1:
                 st.caption(f"현재 설정: [{group}] 전용 링크")
             with col_qr_img:
                 curr_role_key = role_param if role_param in role_map else "student"
-                qr_img_url = f"https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=https://my-school-mbti.streamlit.app/?role={curr_role_key}"
+                qr_img_url = f"https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=https://school-mbti-fsdczapp9zxjgmjwhwny3hc.streamlit.app/?role={curr_role_key}"
                 st.image(qr_img_url, width=130)
 
     # ------------------ Step 2: 1문항씩 진행 ------------------
