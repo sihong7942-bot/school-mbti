@@ -4,6 +4,11 @@ from datetime import datetime
 from gtts import gTTS
 import base64
 
+# ------------------------------------------------------------------------------
+# [설정] 본인의 실제 Streamlit 앱 주소
+# ------------------------------------------------------------------------------
+APP_URL = "https://school-mbti-fsdczapp9zxjgmjwhwny3hc.streamlit.app"
+
 # 1. 페이지 기본 설정 및 브랜딩
 st.set_page_config(
     page_title="재미로 하는 MBTI 검사", 
@@ -17,7 +22,6 @@ st.markdown("""
 <style>
     @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
 
-    /* 전체 앱 배경 및 기본 폰트 */
     .stApp {
         background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
         font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -30,7 +34,7 @@ st.markdown("""
     .block-container {
         padding-top: 2rem !important;
         padding-bottom: 3rem !important;
-        max-width: 680px !important;
+        max-width: 720px !important;
     }
 
     /* 상단 타이틀 영역 */
@@ -61,7 +65,7 @@ st.markdown("""
         font-weight: 500;
     }
 
-    /* Streamlit 공식 border=True 컨테이너 카드 스타일 */
+    /* 모던 카드 UI */
     div[data-testid="stVerticalBlockBorderWrapper"] {
         background-color: #ffffff !important;
         border: 1px solid rgba(255, 255, 255, 0.8) !important;
@@ -76,7 +80,7 @@ st.markdown("""
         background-color: rgba(255, 255, 255, 0.65);
         padding: 6px;
         border-radius: 16px;
-        gap: 8px;
+        gap: 6px;
         justify-content: center;
         margin-bottom: 20px;
         backdrop-filter: blur(8px);
@@ -85,7 +89,7 @@ st.markdown("""
         flex: 1;
         height: 46px;
         border-radius: 12px !important;
-        font-size: 1rem !important;
+        font-size: 0.95rem !important;
         font-weight: 700 !important;
         color: #64748b !important;
         border: none !important;
@@ -170,7 +174,7 @@ st.markdown("""
         color: #ffffff !important;
         border-radius: 14px !important;
         font-weight: 700 !important;
-        font-size: 1.08rem !important;
+        font-size: 1.05rem !important;
         padding: 14px 24px !important;
         border: none !important;
         box-shadow: 0 8px 16px -4px rgba(79, 70, 229, 0.35) !important;
@@ -186,7 +190,7 @@ st.markdown("""
         color: #475569 !important;
         border-radius: 14px !important;
         font-weight: 700 !important;
-        font-size: 1.05rem !important;
+        font-size: 1.02rem !important;
         padding: 14px 24px !important;
         border: 1px solid #cbd5e1 !important;
         transition: all 0.2s ease !important;
@@ -196,7 +200,6 @@ st.markdown("""
         color: #0f172a !important;
     }
 
-    /* 프로그레스 바 */
     .stProgress > div > div > div > div {
         background: linear-gradient(90deg, #4f46e5, #3b82f6) !important;
     }
@@ -257,7 +260,75 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# 3. 16가지 MBTI 유형별 심층 해설 데이터베이스
+# 3. 구글 시트 연동 모듈
+COLUMNS = ["검사일시", "이름", "세부 식별정보", "비밀번호", "구분", "E/I", "S/N", "T/F", "J/P", "최종 MBTI"]
+
+def get_gsheet_connection():
+    try:
+        from streamlit_gsheets import GSheetsConnection
+        return st.connection("gsheets", type=GSheetsConnection)
+    except Exception:
+        return None
+
+def load_group_data(group: str) -> pd.DataFrame:
+    conn = get_gsheet_connection()
+    if conn is not None:
+        try:
+            df = conn.read(worksheet=group, ttl=5)
+            if df is None or df.empty:
+                return pd.DataFrame(columns=COLUMNS)
+            df = df.dropna(how="all")
+            if "비밀번호" in df.columns:
+                df["비밀번호"] = df["비밀번호"].astype(str).str.replace(r"\.0$", "", regex=True).str.zfill(4)
+            return df
+        except Exception:
+            pass
+
+    if "sheet_data" not in st.session_state:
+        st.session_state.sheet_data = {
+            "학생": pd.DataFrame(columns=COLUMNS),
+            "학부모": pd.DataFrame(columns=COLUMNS),
+            "교직원": pd.DataFrame(columns=COLUMNS)
+        }
+    return st.session_state.sheet_data[group]
+
+def save_to_google_sheet(group, name, detail_info, password, mbti_type, scores):
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    new_row = pd.DataFrame([{
+        "검사일시": now,
+        "이름": name,
+        "세부 식별정보": detail_info,
+        "비밀번호": str(password).zfill(4),
+        "구분": group,
+        "E/I": scores['EI'],
+        "S/N": scores['SN'],
+        "T/F": scores['TF'],
+        "J/P": scores['JP'],
+        "최종 MBTI": mbti_type
+    }])
+
+    conn = get_gsheet_connection()
+    if conn is not None:
+        try:
+            existing_df = load_group_data(group)
+            updated_df = pd.concat([existing_df, new_row], ignore_index=True)
+            conn.update(worksheet=group, data=updated_df)
+            st.cache_data.clear()
+            return True
+        except Exception as e:
+            st.error(f"구글 시트 저장 오류: {e}")
+            st.stop()
+
+    if "sheet_data" not in st.session_state:
+        st.session_state.sheet_data = {
+            "학생": pd.DataFrame(columns=COLUMNS),
+            "학부모": pd.DataFrame(columns=COLUMNS),
+            "교직원": pd.DataFrame(columns=COLUMNS)
+        }
+    st.session_state.sheet_data[group] = pd.concat([st.session_state.sheet_data[group], new_row], ignore_index=True)
+    return False
+
+# 4. 16가지 MBTI 유형별 심층 해설 데이터베이스
 MBTI_DESC = {
     "ISTJ": {
         "alias": "빈틈없는 원칙주의 해결사",
@@ -281,7 +352,7 @@ MBTI_DESC = {
         "summary": "사람의 내면과 상황의 본질을 꿰뚫어 보는 통찰력이 뛰어납니다. 단순한 성과보다 '왜 이 일을 해야 하는가'에 대한 가치와 의미를 중요시하며, 주변 사람들이 올바른 방향으로 성장하도록 돕습니다.",
         "strength": "타인의 감정을 깊이 이해하면서도 미래를 내다보는 기획력과 창의적인 문제 해결력을 갖추고 있습니다.",
         "comm_tip": "혼자만의 생각에 깊이 잠기거나 완벽주의로 스스로를 피곤하게 만들 때가 있습니다. 머릿속의 좋은 아이디어를 주변 사람들과 가볍게 나누며 현실화해 보세요.",
-        "match": "ENFP, ENTR (내 깊은 생각을 흥미롭게 들어주고 넓혀주는 유형)"
+        "match": "ENFP, ENTP (내 깊은 생각을 흥미롭게 들어주고 넓혀주는 유형)"
     },
     "INTJ": {
         "alias": "치밀한 전략가형 완벽주의자",
@@ -368,398 +439,4 @@ MBTI_DESC = {
         "tags": ["#인간관계달인", "#세심한챙김", "#공동체중심"],
         "summary": "주변 사람들을 살뜰히 챙기고 공동체의 화합을 이끄는 따뜻한 소통가입니다. 소외되는 사람 없이 모두가 어울릴 수 있도록 분위기를 살피며, 약속과 협력을 무엇보다 소중히 여깁니다.",
         "strength": "공감 능력과 현실 감각을 동시에 갖추어 실질적인 도움과 정서적 지지를 함께 제공합니다.",
-        "comm_tip": "주변의 시선이나 평가에 신경을 많이 써서 정작 본인의 욕구를 뒤로 미룰 때가 있습니다. 다른 사람의 기분만큼 나의 마음도 소중히 돌보는 시간을 꼭 챙기세요.",
-        "match": "ISFP, ISTP (나의 세심한 배려를 부담 없이 편하게 받아주는 유형)"
-    },
-    "ENFJ": {
-        "alias": "사람을 성장시키는 따뜻한 리더",
-        "tags": ["#긍정영향력", "#탁월한소통", "#성장조력자"],
-        "summary": "타인의 잠재력을 믿고 이끌어주는 카리스마 넘치는 조력자입니다. 진심 어린 말과 열정으로 주변 사람들에게 동기를 부여하며, 모두가 함께 성장하는 방향을 모색합니다.",
-        "strength": "뛰어난 공감 능력과 조직력을 바탕으로 갈등을 조율하고 팀워크를 극대화합니다.",
-        "comm_tip": "타인을 돕는 일에 에너지를 쏟다가 정작 본인이 번아웃에 빠질 수 있습니다. 모든 문제를 혼자 짊어지려 하지 말고 주변 사람들에게 역할을 나누어 보세요.",
-        "match": "INFP, ISFP (나의 진심을 깊이 이해하고 따뜻하게 지지해 주는 유형)"
-    },
-    "ENTJ": {
-        "alias": "비전을 실현하는 대담한 지휘관",
-        "tags": ["#목표달성머신", "#전략적결단", "#카리스마리더"],
-        "summary": "장기적인 비전을 세우고 사람들과 자원을 이끌어 목표를 성취하는 타고난 리더입니다. 비효율을 과감히 개선하고 도전을 두려워하지 않으며, 성장을 향한 열정이 대단합니다.",
-        "strength": "냉철한 판단력과 강력한 추진력으로 어려운 프로젝트도 성공으로 이끕니다.",
-        "comm_tip": "성과와 속도를 중시하다 보면 주변 사람들의 감정적 속도를 놓칠 수 있습니다. 때로는 결과보다 과정에서의 노력을 칭찬해 주면 팀원들이 진심으로 따르게 됩니다.",
-        "match": "INFP, INTP (나의 추진력에 깊은 통찰과 창의성을 더해주는 유형)"
-    }
-}
-
-# 4. URL 파라미터 확인
-query_params = st.query_params
-role_param = query_params.get("role", "all")
-
-role_map = {
-    "student": "학생",
-    "parent": "학부모",
-    "staff": "교직원"
-}
-target_group = role_map.get(role_param, None)
-
-# 5. 데이터 저장 함수
-def save_to_google_sheet(group, name, detail_info, password, mbti_type, scores):
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    new_data = pd.DataFrame([{
-        "검사일시": now,
-        "이름": name,
-        "세부 식별정보": detail_info,
-        "비밀번호": str(password),
-        "구분": group,
-        "E/I": scores['EI'],
-        "S/N": scores['SN'],
-        "T/F": scores['TF'],
-        "J/P": scores['JP'],
-        "최종 MBTI": mbti_type
-    }])
-    
-    if "sheet_data" not in st.session_state:
-        st.session_state.sheet_data = {
-            "학생": pd.DataFrame(),
-            "학부모": pd.DataFrame(),
-            "교직원": pd.DataFrame()
-        }
-    
-    st.session_state.sheet_data[group] = pd.concat([st.session_state.sheet_data[group], new_data], ignore_index=True)
-
-# 6. TTS 음성 재생 함수
-def play_tts(text):
-    try:
-        tts = gTTS(text=text, lang='ko')
-        tts.save("temp_voice.mp3")
-        with open("temp_voice.mp3", "rb") as f:
-            audio_bytes = f.read()
-        b64 = base64.b64encode(audio_bytes).decode()
-        audio_html = f'<audio autoplay="true"><source src="data:audio/mp3;base64,{b64}" type="audio/mp3"></audio>'
-        st.markdown(audio_html, unsafe_allow_html=True)
-    except Exception:
-        st.info(f"🔊 {text}")
-
-# 7. 결과 리포트 카드 렌더링 함수 (검사 완료 & 재조회 공용)
-def render_mbti_report(user_name, detail_info, mbti_type, score_dict=None, exam_date=None):
-    desc = MBTI_DESC.get(mbti_type, MBTI_DESC["ISTJ"])
-    tags_html = "".join([f"<span class='tag-chip'>{t}</span>" for t in desc["tags"]])
-    
-    st.markdown(
-        f"<div class='report-hero'>"
-        f"<span class='badge-pill'>✨ {user_name} ({detail_info}) 님의 유형 리포트</span>"
-        f"<div class='report-mbti'>{mbti_type}</div>"
-        f"<div class='report-alias'>“{desc['alias']}”</div>"
-        f"<div>{tags_html}</div>"
-        f"</div>",
-        unsafe_allow_html=True
-    )
-
-    # 4가지 지표 요약 뱃지 (점수 정보가 있을 경우)
-    if score_dict:
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("에너지 방향", score_dict.get("EI", ""))
-        c2.metric("인식 방식", score_dict.get("SN", ""))
-        c3.metric("판단 기준", score_dict.get("TF", ""))
-        c4.metric("생활 양식", score_dict.get("JP", ""))
-        st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
-
-    # 상세 읽을거리 섹션
-    st.markdown(
-        f"<div class='info-section'>"
-        f"<div class='info-section-title'>🧠 나는 어떤 사람일까?</div>"
-        f"<p class='info-section-text'>{desc['summary']}</p>"
-        f"</div>"
-        f"<div class='info-section' style='border-left-color: #10b981;'>"
-        f"<div class='info-section-title'>💎 나의 핵심 강점</div>"
-        f"<p class='info-section-text'>{desc['strength']}</p>"
-        f"</div>"
-        f"<div class='info-section' style='border-left-color: #f59e0b;'>"
-        f"<div class='info-section-title'>🤝 다른 사람과 더 잘 소통하는 팁</div>"
-        f"<p class='info-section-text'>{desc['comm_tip']}</p>"
-        f"</div>"
-        f"<div class='info-section' style='border-left-color: #ec4899;'>"
-        f"<div class='info-section-title'>💞 나와 시너지가 좋은 유형</div>"
-        f"<p class='info-section-text'>{desc['match']}</p>"
-        f"</div>",
-        unsafe_allow_html=True
-    )
-    if exam_date:
-        st.caption(f"📅 검사 일시: {exam_date}")
-
-# 8. 대상별 12개 정밀 문항 DB
-QUESTION_DB = {
-    "학생": [
-        {"id": 0, "q": "주말에 쉬는 날, 나는?", "a": "친구들과 밖에서 노는 게 좋다", "b": "집에서 혼자 쉬는 게 좋다", "type_a": "E", "type_b": "I"},
-        {"id": 1, "q": "새 학기 첫날, 나는?", "a": "먼저 옆 친구에게 말을 건다", "b": "누가 말을 걸어 주길 기다린다", "type_a": "E", "type_b": "I"},
-        {"id": 2, "q": "힘들 때 기운을 얻는 방법은?", "a": "사람들과 이야기하며 푼다", "b": "혼자만의 시간을 가지며 푼다", "type_a": "E", "type_b": "I"},
-        {"id": 3, "q": "새로운 것을 배울 때, 나는?", "a": "구체적인 예시와 사실이 좋다", "b": "전체 개념과 원리가 궁금하다", "type_a": "S", "type_b": "N"},
-        {"id": 4, "q": "구름을 보면, 나는?", "a": "'오늘 비가 오려나?' 생각한다", "b": "'저 구름은 용처럼 생겼네!' 상상한다", "type_a": "S", "type_b": "N"},
-        {"id": 5, "q": "설명서가 있는 조립 장난감을 받으면?", "a": "설명서 순서대로 차근차근 만든다", "b": "대충 보고 내 방식대로 만들어 본다", "type_a": "S", "type_b": "N"},
-        {"id": 6, "q": "친구가 고민을 털어놓으면, 나는?", "a": "해결 방법을 알려 준다", "b": "먼저 마음을 공감해 준다", "type_a": "T", "type_b": "F"},
-        {"id": 7, "q": "모둠 활동에서 의견이 갈리면?", "a": "더 논리적인 의견을 따라야 한다", "b": "모두의 기분이 상하지 않는 게 중요하다", "type_a": "T", "type_b": "F"},
-        {"id": 8, "q": "칭찬을 들을 때 더 기분 좋은 말은?", "a": "'너 정말 똑똑하다!'", "b": "'너 정말 착하다!'", "type_a": "T", "type_b": "F"},
-        {"id": 9, "q": "시험 공부를 할 때, 나는?", "a": "계획표를 세우고 그대로 한다", "b": "그날 기분에 따라 유연하게 한다", "type_a": "J", "type_b": "P"},
-        {"id": 10, "q": "여행을 갈 때, 나는?", "a": "일정을 미리 꼼꼼히 짜 둔다", "b": "가서 끌리는 대로 다닌다", "type_a": "J", "type_b": "P"},
-        {"id": 11, "q": "내 책상(방)의 상태는?", "a": "물건이 늘 정해진 자리에 있다", "b": "조금 어질러져도 어디 있는지 안다", "type_a": "J", "type_b": "P"},
-    ],
-    "교직원": [
-        {"id": 0, "q": "연수나 회식이 끝난 뒤, 나는?", "a": "사람들과 더 어울리며 에너지를 얻는다", "b": "빨리 집에 가서 조용히 쉬고 싶다", "type_a": "E", "type_b": "I"},
-        {"id": 1, "q": "새 학교에 발령받은 첫 주, 나는?", "a": "먼저 다가가 동료들에게 인사를 건넨다", "b": "분위기를 천천히 살피며 적응한다", "type_a": "E", "type_b": "I"},
-        {"id": 2, "q": "퇴근 후 지친 하루를 푸는 방법은?", "a": "가족·지인과 이야기하며 푼다", "b": "혼자만의 시간을 가지며 푼다", "type_a": "E", "type_b": "I"},
-        {"id": 3, "q": "수업을 준비할 때, 나는?", "a": "검증된 자료와 구체적인 예시를 활용한다", "b": "새로운 아이디어나 융합 수업을 시도한다", "type_a": "S", "type_b": "N"},
-        {"id": 4, "q": "새 교육 정책 안내를 받으면?", "a": "세부 시행 절차와 일정이 먼저 궁금하다", "b": "정책의 취지와 앞으로의 방향이 먼저 궁금하다", "type_a": "S", "type_b": "N"},
-        {"id": 5, "q": "반복되는 업무를 처리할 때, 나는?", "a": "기존 매뉴얼대로 정확하게 처리한다", "b": "더 나은 방법이 없을지 고민해 본다", "type_a": "S", "type_b": "N"},
-        {"id": 6, "q": "학생 간 갈등을 지도할 때, 먼저 보는 것은?", "a": "사실관계와 학교 규정", "b": "학생들의 감정과 입장", "type_a": "T", "type_b": "F"},
-        {"id": 7, "q": "동료의 업무에 의견을 줄 때, 나는?", "a": "문제점을 분명하고 명확하게 말한다", "b": "상처받지 않도록 부드럽게 돌려 말한다", "type_a": "T", "type_b": "F"},
-        {"id": 8, "q": "중요한 결정을 내릴 때의 기준은?", "a": "원칙과 공정성", "b": "관계와 구성원의 상황", "type_a": "T", "type_b": "F"},
-        {"id": 9, "q": "학기 계획을 세울 때, 나는?", "a": "학기 초에 미리 세세하게 계획한다", "b": "큰 틀만 정하고 상황에 맞춰 조정한다", "type_a": "J", "type_b": "P"},
-        {"id": 10, "q": "마감이 있는 업무는?", "a": "미리미리 끝내 두어야 마음이 편하다", "b": "마감이 다가올 때 집중력이 올라간다", "type_a": "J", "type_b": "P"},
-        {"id": 11, "q": "갑자기 학사 일정이 바뀌면?", "a": "계획이 틀어져 불편하다", "b": "금방 적응하고 새로 맞춘다", "type_a": "J", "type_b": "P"},
-    ],
-    "학부모": [
-        {"id": 0, "q": "학부모 모임이나 학교 행사가 있으면?", "a": "적극적으로 참여하는 편이다", "b": "꼭 필요할 때만 참여하는 편이다", "type_a": "E", "type_b": "I"},
-        {"id": 1, "q": "쉬는 날, 나는?", "a": "사람들을 만나거나 밖에 나가고 싶다", "b": "집에서 조용히 쉬고 싶다", "type_a": "E", "type_b": "I"},
-        {"id": 2, "q": "스트레스를 받을 때, 나는?", "a": "누군가와 이야기하며 푼다", "b": "혼자 생각을 정리하며 푼다", "type_a": "E", "type_b": "I"},
-        {"id": 3, "q": "자녀와 대화할 때, 주로 나누는 이야기는?", "a": "오늘 있었던 일을 구체적으로", "b": "꿈과 미래, 상상에 관한 이야기", "type_a": "S", "type_b": "N"},
-        {"id": 4, "q": "가족 여행지를 고를 때, 나는?", "a": "후기가 검증된 익숙한 곳", "b": "가 보지 않은 새로운 곳", "type_a": "S", "type_b": "N"},
-        {"id": 5, "q": "새 가전제품을 샀을 때, 나는?", "a": "설명서를 먼저 꼼꼼히 읽는다", "b": "일단 이것저것 눌러 보며 익힌다", "type_a": "S", "type_b": "N"},
-        {"id": 6, "q": "자녀의 성적이 떨어졌을 때, 나는?", "a": "원인을 분석하고 해결책을 함께 찾는다", "b": "먼저 속상한 마음을 위로해 준다", "type_a": "T", "type_b": "F"},
-        {"id": 7, "q": "자녀들이 서로 다툴 때, 나는?", "a": "누가 잘못했는지 따져서 정리한다", "b": "서로의 감정을 먼저 들어 준다", "type_a": "T", "type_b": "F"},
-        {"id": 8, "q": "가족의 일을 결정할 때의 기준은?", "a": "합리적인 근거와 효율", "b": "가족 모두의 기분과 만족", "type_a": "T", "type_b": "F"},
-        {"id": 9, "q": "주말 계획은?", "a": "미리 정해 두는 편이다", "b": "그날 상황 보고 정하는 편이다", "type_a": "J", "type_b": "P"},
-        {"id": 10, "q": "장을 볼 때, 나는?", "a": "살 목록을 미리 적어 간다", "b": "가서 보고 필요한 걸 고른다", "type_a": "J", "type_b": "P"},
-        {"id": 11, "q": "집안일을 할 때, 나는?", "a": "정해진 순서와 요일대로 한다", "b": "눈에 띄거나 생각날 때 한다", "type_a": "J", "type_b": "P"},
-    ]
-}
-
-# 9. 세션 상태 초기화
-if 'step' not in st.session_state:
-    st.session_state.step = 1
-    st.session_state.current_q = 0
-    st.session_state.user_info = {}
-    st.session_state.answers = {}
-    st.session_state.result_mbti = None
-    st.session_state.result_scores = None
-
-# 상단 헤더 영역
-st.markdown("""
-<div class='title-container'>
-    <div class='badge-pill'>✨ 1분 완성 성격유형 & 소통 가이드</div>
-    <div class='main-title'>🎈 재미로 하는 MBTI</div>
-    <div class='sub-title'>나를 이해하고 서로의 다름을 알아가는 시간!</div>
-</div>
-""", unsafe_allow_html=True)
-
-tab1, tab2 = st.tabs(["📝 MBTI 검사하기", "🔍 내 결과 조회하기"])
-
-with tab1:
-    # ------------------ Step 1: 정보 입력 및 QR 안내 ------------------
-    if st.session_state.step == 1:
-        with st.container(border=True):
-            st.markdown("#### 📋 기본 정보 입력")
-            st.caption("검사 결과 저장 및 추후 조회를 위해 기본 정보를 입력해 주세요.")
-            
-            if target_group:
-                group = target_group
-                st.info(f"현재 **[{group} 전용 검사 페이지]**에 접속 중입니다.")
-            else:
-                group = st.selectbox("검사 대상", ["학생", "학부모", "교직원"])
-                
-            name = st.text_input("이름", placeholder="예: 홍길동")
-            
-            detail_info = ""
-            if group == "학생":
-                c1, c2, c3 = st.columns(3)
-                with c1: grade = st.number_input("학년", min_value=1, max_value=6, value=1)
-                with c2: class_num = st.number_input("반", min_value=1, max_value=20, value=1)
-                with c3: number = st.number_input("번호", min_value=1, max_value=50, value=1)
-                detail_info = f"{grade}학년 {class_num}반 {number}번"
-            elif group == "학부모":
-                detail_info = st.text_input("자녀 정보", placeholder="예: 2학년 3반 홍길동 (부/모)")
-            elif group == "교직원":
-                detail_info = st.text_input("소속 부서 및 담당", placeholder="예: 3학년부 / 수학")
-
-            password = st.text_input("개인 비밀번호 (4자리)", type="password", max_chars=4, placeholder="숫자 4자리 입력", help="결과 재조회 시 사용됩니다.")
-            
-            st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
-            if st.button("🚀 검사 시작하기", type="primary", use_container_width=True):
-                if not name.strip() or not detail_info.strip() or not password.strip():
-                    st.warning("이름, 세부정보, 비밀번호를 모두 입력해 주세요.")
-                else:
-                    st.session_state.user_info = {
-                        "group": group,
-                        "name": name.strip(),
-                        "detail_info": detail_info.strip(),
-                        "password": password.strip()
-                    }
-                    st.session_state.step = 2
-                    st.session_state.current_q = 0
-                    st.session_state.answers = {}
-                    st.rerun()
-
-        # 모바일 접속용 QR 코드 안내 카드
-        with st.container(border=True):
-            col_qr_txt, col_qr_img = st.columns([2, 1], vertical_alignment="center")
-            with col_qr_txt:
-                st.markdown("#### 📱 모바일로 간편 참여하기")
-                st.markdown(
-                    "<p style='color: #475569; font-size: 0.95rem; line-height: 1.5;'>"
-                    "스마트폰 기본 카메라로 우측 QR 코드를 비추면 모바일 전용 화면으로 즉시 연결됩니다."
-                    "</p>", 
-                    unsafe_allow_html=True
-                )
-                st.caption(f"현재 설정: [{group}] 전용 링크")
-            with col_qr_img:
-                curr_role_key = role_param if role_param in role_map else "student"
-                qr_img_url = f"https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=https://school-mbti-fsdczapp9zxjgmjwhwny3hc.streamlit.app/?role={curr_role_key}"
-                st.image(qr_img_url, width=130)
-
-    # ------------------ Step 2: 1문항씩 진행 ------------------
-    elif st.session_state.step == 2:
-        group_name = st.session_state.user_info['group']
-        questions = QUESTION_DB.get(group_name, QUESTION_DB["학생"])
-        total_q = len(questions)
-        curr_idx = st.session_state.current_q
-        curr_item = questions[curr_idx]
-        
-        with st.container(border=True):
-            progress = (curr_idx + 1) / total_q
-            st.progress(progress)
-            
-            st.markdown(
-                f"<div style='display: flex; justify-content: space-between; align-items: center; margin-top: 8px;'>"
-                f"<span class='question-badge'>Q{curr_idx + 1}</span>"
-                f"<span style='color: #64748b; font-weight: 700; font-size: 0.9rem;'>{curr_idx + 1} / {total_q} 문항</span>"
-                f"</div>", 
-                unsafe_allow_html=True
-            )
-            
-            st.markdown(f"<div class='question-title'>{curr_item['q']}</div>", unsafe_allow_html=True)
-            
-            saved_answer = st.session_state.answers.get(curr_idx, None)
-            default_index = None
-            if saved_answer == curr_item["a"]:
-                default_index = 0
-            elif saved_answer == curr_item["b"]:
-                default_index = 1
-
-            selected_opt = st.radio(
-                "하나를 선택하세요",
-                [curr_item["a"], curr_item["b"]],
-                index=default_index,
-                key=f"q_radio_{curr_idx}",
-                label_visibility="collapsed"
-            )
-            
-            if selected_opt:
-                st.session_state.answers[curr_idx] = selected_opt
-                
-            st.markdown("<div style='height: 16px;'></div>", unsafe_allow_html=True)
-            
-            col_nav1, col_nav2 = st.columns([1, 2])
-            with col_nav1:
-                if curr_idx > 0:
-                    if st.button("⬅️ 이전", type="secondary", use_container_width=True):
-                        st.session_state.current_q -= 1
-                        st.rerun()
-                        
-            with col_nav2:
-                if curr_idx < total_q - 1:
-                    if st.button("다음 문항 ➡️", type="primary", use_container_width=True):
-                        if curr_idx not in st.session_state.answers:
-                            st.warning("답변을 먼저 선택해 주세요.")
-                        else:
-                            st.session_state.current_q += 1
-                            st.rerun()
-                else:
-                    if st.button("🎉 결과 확인하기", type="primary", use_container_width=True):
-                        if len(st.session_state.answers) < total_q:
-                            st.error("아직 응답하지 않은 문항이 있습니다. [이전] 버튼으로 확인해 주세요.")
-                        else:
-                            scores = {"E": 0, "I": 0, "S": 0, "N": 0, "T": 0, "F": 0, "J": 0, "P": 0}
-                            for idx, item in enumerate(questions):
-                                ans = st.session_state.answers[idx]
-                                if ans == item["a"]:
-                                    scores[item["type_a"]] += 1
-                                else:
-                                    scores[item["type_b"]] += 1
-                            
-                            final_mbti = f"{'E' if scores['E']>=scores['I'] else 'I'}{'S' if scores['S']>=scores['N'] else 'N'}{'T' if scores['T']>=scores['F'] else 'F'}{'J' if scores['J']>=scores['P'] else 'P'}"
-                            score_summary = {
-                                "EI": f"E {scores['E']} : {scores['I']} I",
-                                "SN": f"S {scores['S']} : {scores['N']} N",
-                                "TF": f"T {scores['T']} : {scores['F']} F",
-                                "JP": f"J {scores['J']} : {scores['P']} P"
-                            }
-                            
-                            save_to_google_sheet(
-                                group_name,
-                                st.session_state.user_info['name'],
-                                st.session_state.user_info['detail_info'],
-                                st.session_state.user_info['password'],
-                                final_mbti,
-                                score_summary
-                            )
-                            
-                            st.session_state.result_mbti = final_mbti
-                            st.session_state.result_scores = score_summary
-                            st.session_state.step = 3
-                            st.rerun()
-
-    # ------------------ Step 3: 결과 및 심층 해설 출력 ------------------
-    elif st.session_state.step == 3:
-        user_name = st.session_state.user_info['name']
-        detail_info = st.session_state.user_info['detail_info']
-        mbti_result = st.session_state.result_mbti
-        score_dict = st.session_state.result_scores
-        alias_text = MBTI_DESC[mbti_result]["alias"]
-        
-        with st.container(border=True):
-            st.balloons()
-            render_mbti_report(user_name, detail_info, mbti_result, score_dict)
-            
-            st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
-            if st.button("🔄 처음으로 돌아가기", type="secondary", use_container_width=True):
-                st.session_state.step = 1
-                st.rerun()
-        
-        play_tts(f"{user_name} 님의 MBTI 유형은 {alias_text}, {mbti_result} 입니다.")
-
-# ------------------ 탭 2: 결과 조회 ------------------
-with tab2:
-    with st.container(border=True):
-        st.markdown("#### 🔍 내 검사 결과 다시보기")
-        st.caption("검사 시작 시 입력했던 구분, 이름, 비밀번호(4자리)를 입력해 주세요.")
-        
-        s_group = st.selectbox("구분 선택", ["학생", "학부모", "교직원"], key="s_grp")
-        s_name = st.text_input("이름 입력", placeholder="예: 홍길동", key="s_nm")
-        s_pw = st.text_input("비밀번호 입력 (4자리)", type="password", max_chars=4, placeholder="숫자 4자리", key="s_pass")
-        
-        st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
-        if st.button("🔎 내 결과 조회하기", type="primary", use_container_width=True):
-            if "sheet_data" in st.session_state and s_group in st.session_state.sheet_data:
-                df = st.session_state.sheet_data[s_group]
-                if not df.empty:
-                    match = df[(df['이름'] == s_name.strip()) & (df['비밀번호'] == s_pw.strip())]
-                    if not match.empty:
-                        rec = match.iloc[-1]
-                        st.markdown("<hr style='margin: 24px 0; border-color: #e2e8f0;'>", unsafe_allow_html=True)
-                        saved_scores = {
-                            "EI": rec['E/I'],
-                            "SN": rec['S/N'],
-                            "TF": rec['T/F'],
-                            "JP": rec['J/P']
-                        }
-                        render_mbti_report(
-                            rec['이름'], 
-                            rec['세부 식별정보'], 
-                            rec['최종 MBTI'], 
-                            saved_scores, 
-                            rec['검사일시']
-                        )
-                        play_tts(f"{rec['이름']} 님의 MBTI 유형은 {rec['최종 MBTI']} 입니다.")
-                    else:
-                        st.error("일치하는 검사 기록이 없습니다. 이름과 비밀번호를 다시 확인해 주세요.")
-                else:
-                    st.warning("아직 저장된 검사 결과 데이터가 없습니다.")
-            else:
-                st.warning("아직 저장된 검사 결과 데이터가 없습니다.")
+        "comm_tip": "주변의 시선이나 평가에 신경을 많이 써서 정작 본인의 욕구를 뒤로 미룰 때가 있습니다.
